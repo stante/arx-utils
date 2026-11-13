@@ -160,6 +160,29 @@ The file is overwritten in-place. Remaining packages and elements are preserved 
 
 ---
 
+### `arx sort` — Sort by SHORT-NAME
+
+Writes a copy of the file sorted by `SHORT-NAME`: the `AR-PACKAGE`s inside every `AR-PACKAGES` block and the entries of every package-level `ELEMENTS` block. The input file is never modified — the result goes to stdout, or to a file with `-o`.
+
+```
+arx sort <file.arxml> [-o <out.arxml>]
+```
+
+```sh
+# Sorted copy to stdout
+arx sort model.arxml > sorted.arxml
+
+# Sorted copy into a file
+arx sort model.arxml -o sorted.arxml
+```
+
+- Nothing is moved into a different package — only siblings are reordered.
+- The content *inside* an element (ports, record elements, operation arguments, ...) keeps its order, since that order can be semantically relevant.
+- Comparison is byte-wise (case-sensitive: `B` sorts before `a`); entries with equal names keep their original order.
+- Every package and element is moved byte-for-byte together with the whitespace/comments directly in front of it, so formatting is preserved exactly.
+
+---
+
 ### `arx diff` — Diff AR-Package / Element structure
 
 Compares the `AR-PACKAGE` and `ELEMENTS` structure of two ARXML files.  
@@ -227,7 +250,7 @@ cargo install --git https://github.com/stante/arx-utils
 cargo install --path .
 ```
 
-Both commands install four binaries: `arx`, `arx-ls`, `arx-cp`, `arx-rm`, and `arx-diff`.
+Both commands install six binaries: `arx`, `arx-ls`, `arx-cp`, `arx-rm`, `arx-diff`, and `arx-sort`.
 
 ---
 

@@ -5,7 +5,7 @@ use std::io::Write;
 use arx_utils::{
     cmd_cp, cmd_diff, cmd_diff_extended, cmd_rm, collect_all_element_fields, collect_all_paths,
     collect_element_fields, find_element_ranges, find_package_ranges, ls_collect, normalise_path,
-    parse_cp_args, parse_ls_args, parse_rm_args, CpGroup,
+    parse_cp_args, parse_ls_args, parse_rm_args, parse_sort_args, cmd_sort, CpGroup,
 };
 use tempfile::TempDir;
 
@@ -1397,3 +1397,174 @@ fn collect_all_element_fields_returns_all_elements_in_one_pass() {
 
 
 
+
+// ---------------------------------------------------------------------------
+// cmd_sort
+// ---------------------------------------------------------------------------
+
+/// Unsorted packages and elements at several levels, with a comment that
+/// belongs to one element, a nested (element-internal) ELEMENTS block whose
+/// order must be preserved, and ELEMENTS placed before AR-PACKAGES.
+const UNSORTED_ARXML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<AUTOSAR xmlns="http://autosar.org/schema/r4.0">
+  <AR-PACKAGES>
+    <AR-PACKAGE>
+      <SHORT-NAME>Zeta</SHORT-NAME>
+      <ELEMENTS>
+        <!-- about Two -->
+        <SENDER-RECEIVER-INTERFACE>
+          <SHORT-NAME>Two</SHORT-NAME>
+        </SENDER-RECEIVER-INTERFACE>
+        <APPLICATION-RECORD-DATA-TYPE>
+          <SHORT-NAME>One</SHORT-NAME>
+          <ELEMENTS>
+            <APPLICATION-RECORD-ELEMENT>
+              <SHORT-NAME>y</SHORT-NAME>
+            </APPLICATION-RECORD-ELEMENT>
+            <APPLICATION-RECORD-ELEMENT>
+              <SHORT-NAME>x</SHORT-NAME>
+            </APPLICATION-RECORD-ELEMENT>
+          </ELEMENTS>
+        </APPLICATION-RECORD-DATA-TYPE>
+      </ELEMENTS>
+      <AR-PACKAGES>
+        <AR-PACKAGE>
+          <SHORT-NAME>Sub2</SHORT-NAME>
+          <ELEMENTS>
+            <UNIT>
+              <SHORT-NAME>b</SHORT-NAME>
+            </UNIT>
+            <UNIT>
+              <SHORT-NAME>a</SHORT-NAME>
+            </UNIT>
+          </ELEMENTS>
+        </AR-PACKAGE>
+        <AR-PACKAGE>
+          <SHORT-NAME>Sub1</SHORT-NAME>
+        </AR-PACKAGE>
+      </AR-PACKAGES>
+    </AR-PACKAGE>
+    <AR-PACKAGE>
+      <SHORT-NAME>Alpha</SHORT-NAME>
+    </AR-PACKAGE>
+  </AR-PACKAGES>
+</AUTOSAR>
+"#;
+
+const SORTED_ARXML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<AUTOSAR xmlns="http://autosar.org/schema/r4.0">
+  <AR-PACKAGES>
+    <AR-PACKAGE>
+      <SHORT-NAME>Alpha</SHORT-NAME>
+    </AR-PACKAGE>
+    <AR-PACKAGE>
+      <SHORT-NAME>Zeta</SHORT-NAME>
+      <ELEMENTS>
+        <APPLICATION-RECORD-DATA-TYPE>
+          <SHORT-NAME>One</SHORT-NAME>
+          <ELEMENTS>
+            <APPLICATION-RECORD-ELEMENT>
+              <SHORT-NAME>y</SHORT-NAME>
+            </APPLICATION-RECORD-ELEMENT>
+            <APPLICATION-RECORD-ELEMENT>
+              <SHORT-NAME>x</SHORT-NAME>
+            </APPLICATION-RECORD-ELEMENT>
+          </ELEMENTS>
+        </APPLICATION-RECORD-DATA-TYPE>
+        <!-- about Two -->
+        <SENDER-RECEIVER-INTERFACE>
+          <SHORT-NAME>Two</SHORT-NAME>
+        </SENDER-RECEIVER-INTERFACE>
+      </ELEMENTS>
+      <AR-PACKAGES>
+        <AR-PACKAGE>
+          <SHORT-NAME>Sub1</SHORT-NAME>
+        </AR-PACKAGE>
+        <AR-PACKAGE>
+          <SHORT-NAME>Sub2</SHORT-NAME>
+          <ELEMENTS>
+            <UNIT>
+              <SHORT-NAME>a</SHORT-NAME>
+            </UNIT>
+            <UNIT>
+              <SHORT-NAME>b</SHORT-NAME>
+            </UNIT>
+          </ELEMENTS>
+        </AR-PACKAGE>
+      </AR-PACKAGES>
+    </AR-PACKAGE>
+  </AR-PACKAGES>
+</AUTOSAR>
+"#;
+
+#[test]
+fn parse_sort_args_file_with_optional_output() {
+    assert_eq!(parse_sort_args(&[s("a.arxml")]), Some((s("a.arxml"), None)));
+    assert_eq!(
+        parse_sort_args(&[s("a.arxml"), s("-o"), s("b.arxml")]),
+        Some((s("a.arxml"), Some(s("b.arxml"))))
+    );
+    assert_eq!(
+        parse_sort_args(&[s("--output"), s("b.arxml"), s("a.arxml")]),
+        Some((s("a.arxml"), Some(s("b.arxml"))))
+    );
+    assert_eq!(parse_sort_args(&[]), None);
+    assert_eq!(parse_sort_args(&[s("a.arxml"), s("b.arxml")]), None);
+    assert_eq!(parse_sort_args(&[s("a.arxml"), s("-o")]), None);
+    assert_eq!(parse_sort_args(&[s("-o"), s("b.arxml")]), None);
+    assert_eq!(parse_sort_args(&[s("--help")]), None);
+}
+
+/// Sorts `content` via `cmd_sort -o` and returns (input after, output).
+fn sort_to_file(content: &str) -> (String, String) {
+    let dir = TempDir::new().unwrap();
+    let input = write_fixture(&dir, "in.arxml", content);
+    let output = dir.path().join("out.arxml").to_str().unwrap().to_string();
+    cmd_sort(&input, Some(&output));
+    (fs::read_to_string(&input).unwrap(), fs::read_to_string(&output).unwrap())
+}
+
+#[test]
+fn cmd_sort_sorts_packages_and_elements_at_every_level_byte_exact() {
+    let (_, output) = sort_to_file(UNSORTED_ARXML);
+    assert_eq!(output, SORTED_ARXML);
+}
+
+#[test]
+fn cmd_sort_does_not_modify_the_input_file() {
+    let (input, _) = sort_to_file(UNSORTED_ARXML);
+    assert_eq!(input, UNSORTED_ARXML);
+}
+
+#[test]
+fn cmd_sort_never_moves_anything_into_another_package() {
+    let dir = TempDir::new().unwrap();
+    let input = write_fixture(&dir, "in.arxml", UNSORTED_ARXML);
+    let output = write_fixture(&dir, "out.arxml", "");
+    cmd_sort(&input, Some(&output));
+
+    let mut before = ls_collect(&input, None, None, &[], &[]);
+    let after = ls_collect(&output, None, None, &[], &[]);
+    assert_ne!(before, after);
+    before.sort();
+    let mut after_sorted = after.clone();
+    after_sorted.sort();
+    assert_eq!(before, after_sorted);
+}
+
+#[test]
+fn cmd_sort_of_sorted_file_is_identical_copy() {
+    let (_, output) = sort_to_file(SORTED_ARXML);
+    assert_eq!(output, SORTED_ARXML);
+}
+
+#[test]
+fn cmd_sort_handles_file_without_whitespace() {
+    let (_, output) = sort_to_file(
+        "<AUTOSAR><AR-PACKAGES><AR-PACKAGE><SHORT-NAME>B</SHORT-NAME><ELEMENTS><UNIT><SHORT-NAME>y</SHORT-NAME></UNIT><UNIT><SHORT-NAME>x</SHORT-NAME></UNIT></ELEMENTS></AR-PACKAGE><AR-PACKAGE><SHORT-NAME>A</SHORT-NAME></AR-PACKAGE></AR-PACKAGES></AUTOSAR>",
+    );
+    assert_eq!(
+        output,
+        "<AUTOSAR><AR-PACKAGES><AR-PACKAGE><SHORT-NAME>A</SHORT-NAME></AR-PACKAGE><AR-PACKAGE><SHORT-NAME>B</SHORT-NAME><ELEMENTS><UNIT><SHORT-NAME>x</SHORT-NAME></UNIT><UNIT><SHORT-NAME>y</SHORT-NAME></UNIT></ELEMENTS></AR-PACKAGE></AR-PACKAGES></AUTOSAR>"
+    );
+}

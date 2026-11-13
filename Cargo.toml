@@ -28,3 +28,7 @@ path = "src/bin/arx-rm.rs"
 [[bin]]
 name = "arx-diff"
 path = "src/bin/arx-diff.rs"
+
+[[bin]]
+name = "arx-sort"
+path = "src/bin/arx-sort.rs"

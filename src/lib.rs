@@ -4,6 +4,7 @@ mod ls;
 mod path_match;
 mod range;
 mod rm;
+mod sort;
 mod tree;
 mod util;
 
@@ -18,4 +19,5 @@ pub use range::{
     find_package_ranges, PackageRange,
 };
 pub use rm::{cmd_rm, parse_rm_args};
+pub use sort::{cmd_sort, parse_sort_args};
 pub use util::normalise_path;

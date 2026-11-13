@@ -16,7 +16,7 @@ The core design philosophy:
 
 ## Crate Structure
 
-Single crate with one library (`src/lib.rs`) and five binaries:
+Single crate with one library (`src/lib.rs`) and six binaries:
 
 ```
 src/
@@ -27,6 +27,7 @@ src/
     arx-cp.rs     — copy AR-PACKAGE blocks into new files
     arx-rm.rs     — remove AR-PACKAGE blocks or ELEMENTS entries in-place
     arx-diff.rs   — diff AR-PACKAGE / ELEMENTS structure of two files
+    arx-sort.rs   — write a copy sorted by SHORT-NAME (stdout or -o)
 tests/
   integration.rs  — all tests (no unit tests inside lib.rs)
 ```
@@ -48,6 +49,9 @@ Removes AR-PACKAGE blocks or individual ELEMENTS entries in-place. Paths with de
 
 ### `arx diff [-e] [--color] <file1.arxml> <file2.arxml> [/filter]`
 Compares structure of two files. Order-independent (set comparison). `-e` also compares direct child tag values of matching elements. Color is auto-detected via `stdout().is_terminal()`, forced with `--color`. Exits `0` if identical, `1` if differences found.
+
+### `arx sort <file.arxml> [-o <out.arxml>]`
+Writes a copy sorted by `SHORT-NAME` to stdout, or to `-o <out.arxml>`; the input is never modified. Sorted are (byte-wise, stable): the `AR-PACKAGE`s of every `AR-PACKAGES` and the direct children of every package-level `ELEMENTS`. Siblings only — nothing changes package, and the inside of an element is never reordered.
 
 ---
 
@@ -84,6 +88,8 @@ pub const  COLORS_OFF: Colors  // empty strings (for tests / piped output)
 | `cmd_cp(input, groups, rest_file)` | Copies packages to output files |
 | `parse_rm_args(args) -> Vec<String>` | Normalises rm path arguments |
 | `cmd_rm(input, packages)` | Removes packages/elements in-place |
+| `parse_sort_args(args) -> Option<(String, Option<String>)>` | Parses sort CLI arguments: input file, optional `-o` output |
+| `cmd_sort(input, output)` | Writes a sorted copy to `output`, or stdout if `None` |
 | `cmd_diff(file_a, file_b, filter, colors) -> bool` | Structural diff, returns true if identical |
 | `cmd_diff_extended(file_a, file_b, filter, colors) -> bool` | Structural + field-level diff |
 | `collect_all_paths(path, filter) -> Vec<String>` | All AR-PACKAGE and ELEMENTS paths, sorted |
@@ -149,6 +155,17 @@ loop {
 Used in `cmd_cp` and `cmd_rm`:
 1. **Scan pass**: stream XML, record `(start, end)` byte offsets via `xml.buffer_position()`
 2. **Write pass**: open raw bytes, copy slices verbatim — no re-serialisation
+
+### Offset Index Pattern (`sort`)
+`sort.rs` deliberately does not use `build_tree`: it needs to know which
+container (`AR-PACKAGES` / package-level `ELEMENTS`) each sibling lives in
+and exact gap offsets, and it must not pay for nodes nested inside elements.
+It reads the file into memory once, runs one zero-copy `Reader<&[u8]>` scan
+(`trim_text` off) that stores only byte offsets per package / package-level
+element (the name is a byte range into the buffer, never a `String`), sorts
+index vectors per container, then streams raw slices to stdout or the `-o` file (the input is never
+written). Each item moves together with its leading
+gap (whitespace/comments since the previous sibling).
 
 ### Arena Tree Pattern (`ls`)
 `ls_collect` is a thin wrapper around two decoupled phases, so traversal and
